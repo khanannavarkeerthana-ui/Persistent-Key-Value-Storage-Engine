@@ -1,0 +1,9 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "Build", "type": "shell", "command": "& \"${workspaceFolder}\\build.bat\"", "group": { "kind": "build", "isDefault": true }, "problemMatcher": ["$gcc"] },
+    { "label": "Run DurableKV", "type": "shell", "command": "& \"${workspaceFolder}\\durablekv.exe\"", "dependsOn": "Build", "problemMatcher": [] },
+    { "label": "Run tests", "type": "shell", "command": "& \"${workspaceFolder}\\durablekv.exe\" --test", "dependsOn": "Build", "problemMatcher": [] },
+    { "label": "Run benchmark", "type": "shell", "command": "& \"${workspaceFolder}\\durablekv.exe\" --bench 20000", "dependsOn": "Build", "problemMatcher": [] }
+  ]
+}

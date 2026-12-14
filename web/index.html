@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DurableKV</title>
+<style>
+:root{
+  --bg:#f3f5f8; --panel:#fff; --line:#d8dee6; --ink:#101828; --muted:#5d6978; --nav:#0e2744;
+  --accent:#1f5fae; --ok:#17803d; --warn:#b45309; --err:#b42318;
+  --term:#0d1520; --term-ink:#d7e0ea; --term-dim:#8493a4;
+  --mono:"Cascadia Mono",Consolas,"SFMono-Regular",monospace; --sans:"Segoe UI Variable","Segoe UI",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans)}
+:focus-visible{outline:3px solid #6aa5f0;outline-offset:2px}
+header{background:var(--nav);color:#fff;display:flex;align-items:center;gap:14px;padding:12px 28px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:11px}
+.brand svg{width:30px;height:30px}
+.brand b{font-size:19px;letter-spacing:.3px;display:block;line-height:1.1}
+.brand small{color:#a9bdd6;font-size:12.5px}
+.status{margin-left:auto;display:flex;gap:22px;align-items:center;flex-wrap:wrap}
+.stat{text-align:right} .stat b{display:block;font-size:20px;font-variant-numeric:tabular-nums;line-height:1.1} .stat span{font-size:12px;color:#a9bdd6}
+.saved{font-size:13px;color:#8fe0b0;display:flex;align-items:center;gap:7px}
+.saved i{width:9px;height:9px;border-radius:50%;background:#3ddc84;display:inline-block}
+.saved.off{color:#ffb4a8}.saved.off i{background:#ff6b57}
+main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(300px,1fr);gap:18px;padding:20px 28px 10px;max-width:1500px;margin:0 auto}
+@media(max-width:980px){main{grid-template-columns:1fr;padding:16px}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.card h2{margin:0;font-size:14px;font-weight:650;letter-spacing:.3px;text-transform:uppercase;color:var(--muted);padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+.card h2 .n{margin-left:auto;background:#e8edf3;color:var(--ink);border-radius:20px;padding:1px 10px;font-size:12.5px;text-transform:none;letter-spacing:0}
+.col{display:flex;flex-direction:column;gap:18px;min-width:0}
+/* console */
+.term{background:var(--term);color:var(--term-ink);font:14px/1.55 var(--mono)}
+#log{height:380px;overflow:auto;padding:14px 16px;white-space:pre-wrap;word-break:break-word}
+#log .cmd{color:#fff;margin-top:8px} #log .cmd:before{content:"> ";color:#7fb2ff}
+#log .r{padding-left:16px} .ok{color:#6ee7a8}.int{color:#7fb2ff}.nil{color:var(--term-dim)}.bad{color:#ff8f84}.q{color:#ffd37a}.info{color:var(--term-dim)}
+#log .help{color:#c3d0de;margin:6px 0}
+.inputbar{display:flex;gap:10px;padding:10px 12px;border-top:1px solid #1d2b3d;background:#0a111b;align-items:center}
+.inputbar label{color:#7fb2ff;font:14px var(--mono)}
+#in{flex:1;background:transparent;border:0;color:#fff;font:15px var(--mono);padding:8px 4px;min-width:0}
+#in:focus-visible{outline:none} .inputbar:focus-within{box-shadow:inset 0 0 0 2px #2c5a99}
+button{font:600 14px var(--sans);border:0;border-radius:6px;padding:9px 16px;cursor:pointer;background:var(--accent);color:#fff}
+button:hover{filter:brightness(1.08)} button:disabled{opacity:.45;cursor:not-allowed;filter:none}
+button.run{background:var(--ok)} button.sec{background:#fff;color:var(--ink);border:1px solid var(--line);font-weight:500}
+.chips{padding:12px 14px;display:flex;flex-wrap:wrap;gap:7px;align-items:center;border-top:1px solid var(--line);background:#fafbfd}
+.chips .g{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;margin:0 2px 0 8px}.chips .g:first-child{margin-left:0}
+.chip{font:600 12.5px var(--mono);padding:4px 10px;border-radius:5px;background:#fff;border:1px solid var(--line);color:#1b3a63;cursor:pointer}
+.chip:hover{background:#eaf1fb;border-color:#a9c4e8}
+.tools{display:flex;gap:10px;padding:10px 14px;border-top:1px solid var(--line);flex-wrap:wrap}
+/* queue + data */
+ul.q{list-style:none;margin:0;padding:0;max-height:260px;overflow:auto}
+ul.q li{padding:8px 16px;border-bottom:1px solid #edf0f4;display:flex;gap:10px;font:13.5px var(--mono);align-items:baseline;word-break:break-all}
+.op{font-weight:700;font-size:12px;border-radius:4px;padding:1px 7px;min-width:56px;text-align:center;flex:none}
+.op.w{background:#e3f4ea;color:#14663a}.op.r{background:#e3eefb;color:#1a4f95}.op.p{background:#ececf1;color:#444a57}
+.v{color:var(--muted)}
+.empty{padding:20px 16px;color:var(--muted);font-size:14px}
+.runrow{padding:12px 16px;border-top:1px solid var(--line);display:flex;gap:12px;align-items:center}
+.runrow span{font-size:13px;color:var(--muted)}
+.search{padding:10px 14px;border-bottom:1px solid var(--line)}
+.search input{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:6px;font:14px var(--sans)}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+.scroll{max-height:290px;overflow:auto}
+th{position:sticky;top:0;background:#f6f8fa;text-align:left;font-weight:600;color:var(--muted);padding:7px 14px;border-bottom:1px solid var(--line);font-size:12.5px}
+td{padding:7px 14px;border-bottom:1px solid #edf0f4;vertical-align:top;font-family:var(--mono);word-break:break-all}
+tr.row{cursor:pointer} tr.row:hover td{background:#f3f7fc} tr.sel td{background:#e8f0fb}
+.tag{font:600 11px var(--sans);padding:1px 7px;border-radius:10px;background:#efe9fb;color:#5b34a6}
+#detail{padding:12px 16px;border-top:1px solid var(--line);background:#fafbfd;font:13px/1.5 var(--mono);white-space:pre-wrap;word-break:break-all;max-height:200px;overflow:auto;display:none}
+#detail b{font-family:var(--sans);color:var(--muted);font-weight:600}
+footer{max-width:1500px;margin:0 auto;padding:6px 28px 26px;color:var(--muted);font-size:12.5px}
+@media(max-width:980px){footer{padding:6px 16px 22px}}
+.txbar{padding:8px 14px;background:#fff4d6;border-top:1px solid #ecd48a;color:#7a5200;font-size:13px}
+.me td{background:#e8f4ea}.clientid{font:700 12px var(--mono);background:#e8edf3;border-radius:4px;padding:1px 6px}
+.state-tx{color:#b45309;font-weight:600}.good{color:#17803d;font-weight:600}.badc{color:#b42318;font-weight:600}
+.lab{padding:12px 14px}.lab input{width:70px;padding:6px;border:1px solid var(--line);border-radius:6px;font:14px var(--mono)}
+.lab p{margin:6px 0;font-size:13px;color:var(--muted)}.lab table td,.lab table th{font-size:12.5px}
+.demos{display:flex;flex-wrap:wrap;gap:8px;padding:12px 14px}.demos p{flex-basis:100%;margin:0 0 2px;font-size:13px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><ellipse cx="16" cy="8" rx="11" ry="4.5" fill="#5da2ff"/><path d="M5 8v8c0 2.5 4.9 4.5 11 4.5s11-2 11-4.5V8" stroke="#5da2ff" stroke-width="2"/><path d="M5 16v8c0 2.5 4.9 4.5 11 4.5s11-2 11-4.5v-8" stroke="#5da2ff" stroke-width="2"/></svg>
+    <div><b>DurableKV</b><small>Persistent key-value store</small></div>
+  </div>
+  <div class="status">
+    <div class="stat"><b id="sMe">...</b><span>This tab is client</span></div>
+    <div class="stat"><b id="sCli">1</b><span>Clients online</span></div>
+    <div class="stat"><b id="sKeys">0</b><span>Keys</span></div>
+    <div class="stat"><b id="sPend">0</b><span>Queued</span></div>
+    <div class="saved" id="conn"><i></i><span id="connTxt">Connected - queued commands are saved to disk</span></div>
+  </div>
+</header>
+
+<main>
+  <div class="col">
+    <section class="card" aria-label="Console">
+      <h2>Console</h2>
+      <div class="term">
+        <div id="log" role="log" aria-live="polite"></div>
+        <div class="inputbar">
+          <label for="in">&gt;</label>
+          <input id="in" autocomplete="off" spellcheck="false" autofocus placeholder="Type a command and press Enter, for example: SET name Alice">
+          <button class="run" id="runBtn" disabled>Run queued (0)</button>
+        </div>
+      </div>
+      <div class="chips" id="chips"></div>
+      <div class="txbar" id="txbar" style="display:none"></div>
+      <div class="tools">
+        <button class="sec" id="demoBtn">Load demo data</button>
+        <button class="sec" id="bulkBtn" title="Queues 5,000 SET commands to test volume">Queue 5,000 test commands</button>
+        <button class="sec" id="helpBtn">Help</button>
+        <button class="sec" id="openBtn" title="Opens this page in a new tab. Every tab is a separate client.">Open another client (new tab)</button>
+      </div>
+    </section>
+    <section class="card" aria-label="Multi-client demos">
+      <h2>Multi-client demos <span class="n">one click, runs as separate clients</span></h2>
+      <div class="demos"><p>Each demo uses virtual clients (alice, bob ...) and narrates every step in the console.</p>
+        <button class="sec" data-demo="transfer">1. Atomic transaction (money transfer)</button>
+        <button class="sec" data-demo="watch">2. WATCH conflict between two clients</button>
+        <button class="sec" data-demo="many">3. Five clients, 100 increments</button></div>
+    </section>
+    <section class="card" aria-label="Concurrency lab">
+      <h2>Concurrency lab <span class="n">why locks and transactions exist</span></h2>
+      <div class="lab"><p>Several client threads add 1 to one shared counter, many times. The correct answer is clients x increments.</p>
+        Clients <input id="labC" value="8"> &nbsp; Increments each <input id="labN" value="500"> &nbsp; <button id="labBtn">Run experiment</button>
+        <div id="labOut"></div></div>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="card" aria-label="Queued commands">
+      <h2>Queued commands <span class="n" id="qn">0</span></h2>
+      <ul class="q" id="queue"></ul>
+      <div class="runrow"><button class="run" id="runBtn2" disabled>Run all</button><span>Queued commands survive a restart or power cut.</span></div>
+    </section>
+    <section class="card" aria-label="Clients">
+      <h2>Clients (one node, many clients) <span class="n" id="cn">0</span></h2>
+      <div class="scroll"><table><thead><tr><th>Client</th><th>State</th><th>Queued</th><th>Tx ok</th><th>Tx aborted</th></tr></thead><tbody id="clients"></tbody></table></div>
+    </section>
+    <section class="card" aria-label="Data">
+      <h2>Data <span class="n" id="dn">0</span></h2>
+      <div class="search"><input id="q" placeholder="Filter keys or values" aria-label="Filter data"></div>
+      <div class="scroll"><table><thead><tr><th>Key</th><th>Value</th></tr></thead><tbody id="rows"></tbody></table></div>
+      <div id="detail"></div>
+    </section>
+  </div>
+</main>
+<footer>Commands are saved to disk the moment you press Enter and are executed only when you press Run. Data is rebuilt automatically at startup. To stop the server press Ctrl+C in the terminal window.</footer>
+
+<script>
+const $=s=>document.querySelector(s), H={'X-KV':'1'};
+const WRITE=['SET','SETNX','MSET','DEL','INCR','DECR','APPEND','FLUSHALL','HSET','HDEL'], READ=['GET','MGET','EXISTS','KEYS','DBSIZE','STRLEN','FIND','HGET','HGETALL','HEXISTS','HLEN','HKEYS','HVALS'];
+const LISTY=['KEYS','FIND','MGET','HGETALL','HKEYS','HVALS'];
+const NOARG=['SAVE','BGSAVE','BGREWRITEAOF','DBSIZE','FLUSHALL'];
+const USAGE={SET:'SET key value   or   SET key {"json":"document"}',GET:'GET key   or   GET key field.path',DEL:'DEL key',EXISTS:'EXISTS key',
+  KEYS:'KEYS pattern   (KEYS * for all, KEYS user:*, KEYS user:?)',FIND:'FIND field.path value',INCR:'INCR key',DECR:'DECR key',APPEND:'APPEND key value',
+  STRLEN:'STRLEN key',MSET:'MSET key value [key value ...]',MGET:'MGET key [key ...]',SETNX:'SETNX key value   (sets only if the key does not exist)',HSET:'HSET key field value [field value ...]',HGET:'HGET key field',HDEL:'HDEL key field [field ...]',HGETALL:'HGETALL key',HEXISTS:'HEXISTS key field',HLEN:'HLEN key',HKEYS:'HKEYS key',HVALS:'HVALS key',DBSIZE:'DBSIZE',FLUSHALL:'FLUSHALL',SAVE:'SAVE',BGSAVE:'BGSAVE',BGREWRITEAOF:'BGREWRITEAOF'};
+const HELP=`Transactions (each browser tab is a separate client)
+  WATCH key         remember the key's version; EXEC aborts if another client changed it
+  MULTI             start a transaction: commands are buffered in this client
+  EXEC              queue the buffered commands as ONE atomic block (all or nothing)
+  DISCARD           throw the buffered commands away
+Data commands
+  SET key value          store text or a JSON document
+  GET key [field.path]   read a value, or one field of a document
+  DEL key                delete a key
+  EXISTS key             1 if the key exists, otherwise 0
+  KEYS pattern           list keys (* and ? wildcards)
+  DBSIZE                 number of keys
+  INCR key / DECR key    add or subtract 1 from a number
+  SETNX key value        set only if the key does not exist
+  MSET k v [k v ...]     set several keys at once
+  MGET k [k ...]         read several keys at once
+  APPEND key value       add text to the end of a value
+  STRLEN key             length of a value
+  FIND field value       search JSON documents by a field
+  FLUSHALL               delete every key
+Hashes (a record with named fields)
+  HSET key field value ...   set one or more fields (creates the record)
+  HGET key field         read one field
+  HGETALL key            all fields and values
+  HDEL key field ...     remove fields
+  HEXISTS key field      1 if the field exists
+  HLEN / HKEYS / HVALS   count, field names, values
+Persistence
+  SAVE                   snapshot the database to disk now
+  BGSAVE                 snapshot in the background
+  BGREWRITEAOF           compact the log file
+Console
+  RUN      execute all queued commands
+  PENDING  show the queue          CLEAR  clear this screen          EXIT  how to close`;
+const CHIPS=[['Data',[['SET','SET key value'],['GET','GET key'],['DEL','DEL key'],['EXISTS','EXISTS key'],['KEYS','KEYS *'],['DBSIZE','DBSIZE'],['INCR','INCR key'],['DECR','DECR key'],['SETNX','SETNX key value'],['MSET','MSET key1 value1 key2 value2'],['MGET','MGET key1 key2'],['APPEND','APPEND key value'],['STRLEN','STRLEN key'],['FIND','FIND field value'],['FLUSHALL','FLUSHALL']]],
+  ['Hash',[['HSET','HSET key field value'],['HGET','HGET key field'],['HGETALL','HGETALL key'],['HDEL','HDEL key field'],['HEXISTS','HEXISTS key field'],['HLEN','HLEN key'],['HKEYS','HKEYS key'],['HVALS','HVALS key']]],
+  ['Transactions',[['MULTI','MULTI'],['EXEC','EXEC'],['DISCARD','DISCARD'],['WATCH','WATCH key']]],
+  ['Persistence',[['SAVE','SAVE'],['BGSAVE','BGSAVE'],['BGREWRITEAOF','BGREWRITEAOF']]]];
+if(/[?&]newclient=1/.test(location.search)){ sessionStorage.removeItem('kvClient'); history.replaceState(null,'',location.pathname); }   /* a new tab must become a NEW client */
+let queue=[], hist=[], hi=0, first=true, CLIENT=sessionStorage.getItem('kvClient')||'';
+
+function logLine(cls,text,extra){const d=document.createElement('div');d.className=cls;d.textContent=text;$('#log').appendChild(d);$('#log').scrollTop=1e9;return d}
+function reply(cls,text){logLine('r '+cls,text)}
+async function api(path,opt){
+  opt=opt||{}; opt.headers=Object.assign(CLIENT?{'X-Client':CLIENT}:{},opt.headers||{});
+  const r=await fetch(path,opt); let j; try{j=await r.json()}catch(e){throw new Error('The server sent an unreadable response')}
+  if(!r.ok) throw new Error(j.error||('HTTP '+r.status)); return j}
+function setConn(ok,msg){$('#conn').className='saved'+(ok?'':' off');$('#connTxt').textContent=msg}
+function replyClass(s){return s==='OK'||s.startsWith('OK')?'ok':s.startsWith('ABORTED')||s.startsWith('WATCHed')?'bad':s.startsWith('(integer)')?'int':s==='(nil)'?'nil':s.startsWith('ERR')||s.startsWith('WRONGTYPE')||s.includes('not found')||s==='not a document'?'bad':'int'}
+
+async function refresh(){
+  try{
+    const s=await api('/api/state'); setConn(true,'Connected - queued commands are saved to disk');
+    queue=s.pendingList; $('#sKeys').textContent=s.keys; $('#sPend').textContent=s.pending; $('#qn').textContent=s.pending; $('#dn').textContent=s.keys;
+    if(s.me){CLIENT=s.me.id;sessionStorage.setItem('kvClient',CLIENT);$('#sMe').textContent=s.me.id;
+      const tb=$('#txbar'); if(s.me.inTx||s.me.watching.length){tb.style.display='block';tb.textContent=(s.me.inTx?'IN TRANSACTION ('+s.me.buffered+' command'+(s.me.buffered===1?'':'s')+' buffered, not saved yet). Type EXEC to queue them as one atomic block, or DISCARD.':'')+(s.me.watching.length?'  WATCHing: '+s.me.watching.join(', '):'')}else tb.style.display='none'}
+    if(s.clients){$('#sCli').textContent=s.clients.length;$('#cn').textContent=s.clients.length;const ct=$('#clients');ct.replaceChildren();
+      s.clients.forEach(c=>{const tr=document.createElement('tr');if(s.me&&c.id===s.me.id)tr.className='me';
+        const a=document.createElement('td');const id=document.createElement('span');id.className='clientid';id.textContent=c.id+(s.me&&c.id===s.me.id?' (you)':'');a.appendChild(id);
+        const b=document.createElement('td');b.textContent=c.state==='in transaction'?'in transaction ('+c.buffered+')':'idle';if(c.state!=='idle')b.className='state-tx';
+        const q=document.createElement('td');q.textContent=c.queued;const g=document.createElement('td');g.textContent=c.txCommitted;g.className=c.txCommitted?'good':'';const x=document.createElement('td');x.textContent=c.txAborted;x.className=c.txAborted?'badc':'';
+        tr.append(a,b,q,g,x);ct.appendChild(tr)})}
+    const lbl='Run queued ('+s.pending+')'; $('#runBtn').textContent=lbl; $('#runBtn').disabled=$('#runBtn2').disabled=s.pending===0; $('#runBtn2').textContent='Run all '+s.pending+' queued';
+    const ul=$('#queue'); ul.replaceChildren();
+    if(!s.pending){const d=document.createElement('li');d.className='empty';d.textContent='Nothing queued. Commands you type appear here until you run them.';ul.appendChild(d)}
+    s.pendingList.forEach(c=>{const li=document.createElement('li');const o=document.createElement('span');o.className='op '+(WRITE.includes(c.op)?'w':READ.includes(c.op)?'r':'p');o.textContent=c.op;
+      const t=document.createElement('span');t.textContent=(c.key==='-'?'':c.key);const v=document.createElement('span');v.className='v';v.textContent=c.value?' '+c.value:'';const w=document.createElement('span');w.className='v';w.textContent=c.client?'  ['+c.client+']':'';li.append(o,t,v,w);ul.appendChild(li)});
+    if(s.pending>s.pendingList.length){const d=document.createElement('li');d.className='empty';d.textContent='+ '+(s.pending-s.pendingList.length)+' more';ul.appendChild(d)}
+    window._entries=s.entries; window._keys=s.keys; drawData();
+    if(first){first=false; if(s.keys||s.pending) logLine('info','Recovered from disk: '+s.keys+' keys and '+s.pending+' queued commands waiting for RUN.');}
+  }catch(e){setConn(false,'Server not reachable - is DurableKV still running?')}
+}
+function drawData(){
+  const f=$('#q').value.toLowerCase(), tb=$('#rows'); tb.replaceChildren(); let shown=0;
+  (window._entries||[]).forEach(e=>{ if(f&&!(e.key.toLowerCase().includes(f)||e.value.toLowerCase().includes(f))) return; shown++;
+    const tr=document.createElement('tr');tr.className='row';const k=document.createElement('td');k.textContent=e.key;const v=document.createElement('td');
+    const isdoc=e.value[0]==='{'||e.value[0]==='[';
+    if(isdoc){const g=document.createElement('span');g.className='tag';g.textContent='JSON';v.append(g,' ')}
+    v.append(e.value.length>70?e.value.slice(0,70)+'...':e.value); tr.append(k,v);
+    tr.onclick=()=>{document.querySelectorAll('tr.sel').forEach(x=>x.classList.remove('sel'));tr.classList.add('sel');showDetail(e)}; tb.appendChild(tr)});
+  if(!shown){const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=2;td.className='empty';td.style.fontFamily='var(--sans)';
+    td.textContent=(window._keys?'No keys match your filter.':'No data yet. Queue some SET commands and press Run.');tr.appendChild(td);tb.appendChild(tr)}
+  else if((window._keys||0)>(window._entries||[]).length){const tr=document.createElement('tr');const td=document.createElement('td');td.colSpan=2;td.style.fontFamily='var(--sans)';td.style.color='var(--muted)';td.textContent='Showing first '+window._entries.length+' of '+window._keys+' keys. Use GET or KEYS for the rest.';tr.appendChild(td);tb.appendChild(tr)}
+}
+function showDetail(e){const d=$('#detail');d.style.display='block';let body=e.value;
+  try{if(e.value[0]==='{'||e.value[0]==='[') body=JSON.stringify(JSON.parse(e.value),null,2)}catch(x){}
+  d.replaceChildren();const b=document.createElement('b');b.textContent='KEY  ';d.append(b,e.key+'\n');const b2=document.createElement('b');b2.textContent='VALUE\n';d.append(b2,body)}
+
+async function queueText(text){
+  const r=await api('/api/commands',{method:'POST',headers:H,body:text}); return r}
+function showErrors(r){r.errors.forEach(e=>{
+    const w=(e.text.trim().split(/\s+/)[0]||'').toUpperCase();
+    reply('bad','INVALID COMMAND: '+e.error); reply('info',USAGE[w]?'Usage: '+USAGE[w]:'Valid commands: SET GET DEL EXISTS KEYS DBSIZE INCR DECR APPEND STRLEN FIND FLUSHALL HSET HGET HGETALL HDEL HEXISTS HLEN HKEYS HVALS SAVE BGSAVE BGREWRITEAOF  (type HELP)')});
+  if(r.rejected>r.errors.length) reply('bad','... and '+(r.rejected-r.errors.length)+' more invalid lines')}
+
+async function runAll(){
+  if(!queue.length&&!Number($('#sPend').textContent)){reply('info','Nothing to run.');return}
+  $('#runBtn').disabled=$('#runBtn2').disabled=true; logLine('cmd','RUN');
+  try{const r=await api('/api/run',{method:'POST',headers:H});
+    r.results.forEach(x=>{const name=(x.client?'['+x.client+'] ':'')+(x.key==='-'?x.op:x.op+' '+x.key);
+      if(x.value!==undefined&&LISTY.includes(x.op)){reply('int',name+'  ->  '+x.status);x.value.split('\n').forEach(l=>reply('info','   '+l))}
+      else if(x.value!==undefined) reply('ok',name+'  ->  '+x.value);
+      else reply(replyClass(x.status),name+'  ->  '+x.status)});
+    if(r.executed>r.results.length) reply('info','... '+(r.executed-r.results.length)+' more results not shown');
+    reply('ok','Done: '+r.executed+' command'+(r.executed===1?'':'s')+' executed and committed to disk.'+(r.tx&&(r.tx.committed||r.tx.aborted)?'  Transactions: '+r.tx.committed+' committed, '+r.tx.aborted+' aborted.':''))
+  }catch(e){reply('bad','Run failed: '+e.message)}
+  refresh()}
+
+async function submit(line){
+  const t=line.trim(); if(!t) return; hist.push(t); hi=hist.length;
+  const w=t.split(/\s+/)[0].toUpperCase();
+  if(w==='CLEAR'){$('#log').replaceChildren();return}
+  if(w==='HELP'){logLine('cmd','HELP');logLine('help',HELP);return}
+  if(w==='EXIT'){logLine('cmd','EXIT');reply('info','Your data is safe on disk. To stop the server press Ctrl+C in the terminal window, then close this tab.');return}
+  if(w==='RUN'){await runAll();return}
+  if(w==='PENDING'){logLine('cmd','PENDING');
+    if(!queue.length) reply('info','(empty) nothing is queued'); else queue.forEach((c,i)=>reply('q',(i+1)+') '+c.op+(c.key==='-'?'':' '+c.key)+(c.value?' '+c.value:'')));return}
+  logLine('cmd',t);
+  try{const r=await queueText(t);
+    (r.events||[]).forEach(ev=>reply(ev.kind==='WATCH'||ev.kind==='MULTI'||ev.kind==='EXEC'||ev.kind==='TXN'||ev.kind==='DISCARD'?'q':'info',ev.kind+': '+ev.msg));
+    if(r.saved&&!(r.events||[]).some(ev=>ev.kind==='EXEC')) reply('q','QUEUED  (saved to disk, not executed yet)');
+    if(r.rejected) showErrors(r);
+  }catch(e){reply('bad',e.message)}
+  refresh()}
+
+$('#in').addEventListener('keydown',e=>{
+  if(e.key==='Enter'){const v=$('#in').value;$('#in').value='';submit(v)}
+  else if(e.key==='ArrowUp'&&hist.length){e.preventDefault();hi=Math.max(0,hi-1);$('#in').value=hist[hi]}
+  else if(e.key==='ArrowDown'&&hist.length){e.preventDefault();hi=Math.min(hist.length,hi+1);$('#in').value=hist[hi]||''}});
+$('#runBtn').onclick=$('#runBtn2').onclick=runAll;
+$('#q').addEventListener('input',drawData);
+$('#helpBtn').onclick=()=>{logLine('cmd','HELP');logLine('help',HELP)};
+$('#demoBtn').onclick=async()=>{
+  const d=['SET user:1 {"name":"Keerthana","age":20,"address":{"city":"Hubballi"},"skills":["C","Java"]}','SET user:2 {"name":"Suchitra","age":21,"address":{"city":"Dharwad"}}',
+    'SET user:3 {"name":"Ramappa","age":20,"address":{"city":"Hubballi"}}','SET visits 0','INCR visits','INCR visits','MSET a 10 b 20','MGET a b','SETNX a 99','HSET student:101 name Keerthana age 20 department CSAI','HSET student:101 age 21','HGET student:101 age','HGETALL student:101','GET user:1 address.city','KEYS user:*','FIND age 20','DBSIZE'];
+  logLine('cmd','Load demo data');try{const r=await queueText(d.join('\n'));reply('q','QUEUED '+r.saved+' demo commands (saved to disk). Press Run to execute them.')}catch(e){reply('bad',e.message)}refresh()};
+$('#bulkBtn').onclick=async()=>{const a=[];for(let i=1;i<=5000;i++)a.push('SET item:'+i+' value-'+i);
+  logLine('cmd','Queue 5,000 test commands');try{const r=await queueText(a.join('\n'));reply('q','QUEUED '+r.saved+' commands (saved to disk with a single flush). Press Run to execute them.')}catch(e){reply('bad',e.message)}refresh()};
+const ch=$('#chips');
+CHIPS.forEach(([g,items])=>{const l=document.createElement('span');l.className='g';l.textContent=g;ch.appendChild(l);
+  items.forEach(([n,tpl])=>{const b=document.createElement('button');b.className='chip';b.type='button';b.textContent=n;b.title=tpl;
+    b.onclick=()=>{const i=$('#in');i.value=tpl;i.focus();if(tpl.length>n.length)i.setSelectionRange(n.length+1,tpl.length)};ch.appendChild(b)})});
+logLine('info','DurableKV console. Commands are saved to disk when you press Enter and executed only when you RUN them. Type HELP for the command list.');
+(async()=>{ if(!CLIENT){ try{ const h=await api('/api/hello'); CLIENT=h.id; sessionStorage.setItem('kvClient',CLIENT) }catch(e){} } refresh(); setInterval(refresh,2000) })();
+$('#openBtn').onclick=()=>{ const w=window.open(location.pathname+'?newclient=1','_blank','noopener'); if(!w) alert('Your browser blocked the new tab. Open a new tab yourself and type  http://localhost:'+location.port+'  in the address bar.'); };
+/* ---------- concurrency lab ---------- */
+$('#labBtn').onclick=async()=>{
+  const out=$('#labOut'); out.textContent='Running 3 experiments with real threads ...'; $('#labBtn').disabled=true;
+  try{const r=await api('/api/lab',{method:'POST',headers:H,body:'clients='+encodeURIComponent($('#labC').value)+'&ops='+encodeURIComponent($('#labN').value)});
+    out.replaceChildren(); const t=document.createElement('table'); const h=document.createElement('thead'); const hr=document.createElement('tr');
+    ['Method','Expected','Actual','Lost updates','Retries','Time'].forEach(x=>{const th=document.createElement('th');th.textContent=x;hr.appendChild(th)}); h.appendChild(hr); t.appendChild(h); const tb=document.createElement('tbody');
+    r.results.forEach(x=>{const tr=document.createElement('tr');[x.title,r.expected,x.actual,x.lost,x.retries,x.ms+' ms'].forEach((v,i)=>{const td=document.createElement('td');td.textContent=v;td.style.fontFamily=i?'var(--mono)':'var(--sans)';if(i===3)td.className=x.lost?'badc':'good';tr.appendChild(td)});tb.appendChild(tr)});
+    t.appendChild(tb); out.appendChild(t);
+    const p=document.createElement('p'); p.textContent='Naive: two clients read the same old value, so one increment overwrites the other (a lost update). Atomic command: the engine lock makes read+write one step. Optimistic (WATCH): a write is accepted only if nobody changed the key since it was read, otherwise the client retries - this is what WATCH + MULTI/EXEC gives you.'; out.appendChild(p);
+  }catch(e){out.textContent='Lab error: '+e.message}
+  $('#labBtn').disabled=false};
+/* ---------- multi-client demos: virtual clients with their own ids ---------- */
+async function as(cid,text){const r=await fetch('/api/commands',{method:'POST',headers:{'X-KV':'1','X-Client':cid},body:text});return r.json()}
+async function runAs(cid){const r=await fetch('/api/run',{method:'POST',headers:{'X-KV':'1','X-Client':cid}});return r.json()}
+const nap=ms=>new Promise(r=>setTimeout(r,ms));
+async function step(cid,text,say){logLine('q','['+cid+'] '+say);const r=await as(cid,text);text.split('\n').forEach(l=>logLine('cmd',cid+'> '+l));(r.events||[]).forEach(e=>reply('info',e.kind+': '+e.msg));(r.errors||[]).forEach(e=>reply('bad',e.error));await refresh();await nap(450)}
+async function doRun(cid,say){logLine('q','['+cid+'] '+say);const r=await runAs(cid);r.results.forEach(x=>{const nm=(x.client?'['+x.client+'] ':'')+(x.key==='-'?x.op:x.op+' '+x.key);reply(replyClass(x.status),nm+'  ->  '+(x.value!==undefined&&!LISTY.includes(x.op)?x.value:x.status))});reply('ok','Executed '+r.executed+' command(s). Transactions: '+r.tx.committed+' committed, '+r.tx.aborted+' aborted.');await refresh();await nap(600)}
+const DEMO={
+ transfer:async()=>{logLine('help','=== Demo 1: atomic transaction (money transfer between two accounts) ===');
+   await step('alice','SET acct:a 100\nSET acct:b 50','alice creates two accounts'); await doRun('alice','RUN: the accounts now exist (100 and 50)');
+   await step('alice','MULTI\nSET acct:a 70\nSET acct:b 80\nEXEC','alice moves 30 from a to b inside MULTI/EXEC: both writes are saved together and will run as one unit');
+   await step('bob','GET acct:a\nGET acct:b','bob (another client) reads both accounts'); await doRun('bob','RUN: bob sees 70 and 80, never one without the other'); logLine('info','Atomicity: the block is all-or-nothing, even if the power fails while it is being written.')},
+ watch:async()=>{logLine('help','=== Demo 2: WATCH - two clients race for the same key ===');
+   await step('alice','SET balance 100','alice sets the balance'); await doRun('alice','RUN');
+   await step('alice','WATCH balance','alice WATCHes the balance (she remembers its version)');
+   await step('bob','SET balance 500','bob changes the same key before alice commits');
+   await step('alice','MULTI\nSET balance 110\nEXEC','alice queues her transaction anyway'); await doRun('alice','RUN: the engine sees that balance changed, so alice\'s transaction is ABORTED and bob\'s value 500 is kept');
+   await step('alice','WATCH balance\nMULTI\nSET balance 510\nEXEC','alice retries with the fresh state'); await doRun('alice','RUN: nobody interfered this time, so it commits'); logLine('info','This is optimistic locking: no lock is held while alice thinks; conflicts are detected and retried.')},
+ many:async()=>{logLine('help','=== Demo 3: five clients, 20 increments each, one shared counter ===');
+   await step('alice','SET hits 0','alice creates the counter'); await doRun('alice','RUN');
+   const ids=['c1x','c2x','c3x','c4x','c5x']; await Promise.all(ids.map(id=>as(id,Array(20).fill('INCR hits').join('\n'))));
+   logLine('q','five clients just sent 20 INCR each at the same time (5 server threads, one engine lock)'); await refresh();
+   await doRun('alice','RUN'); const r=await api('/api/state'); logLine('ok','Expected 100. Check the Data panel: hits = '+((r.entries.find(e=>e.key==='hits')||{}).value)+'. No update was lost.')}
+};
+document.querySelectorAll('[data-demo]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await DEMO[b.dataset.demo]()}catch(e){logLine('bad','Demo error: '+e.message)}b.disabled=false});
+</script>
+</body>
+</html>
