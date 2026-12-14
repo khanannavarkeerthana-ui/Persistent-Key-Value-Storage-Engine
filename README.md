@@ -1,134 +1,265 @@
-# DurableKV - persistent key-value store with deferred execution
+# DurableKV — Persistent Key-Value Storage Engine
 
-A Redis-style key-value engine written in C for Windows, with a browser console.
-Commands are saved to disk the moment you press Enter and are executed only when you press Run.
+DurableKV is a **C-based persistent key-value storage engine** with a browser-based console. It demonstrates core database and systems concepts including hash-table storage, command parsing, deferred execution, append-only logging, snapshots, crash recovery, multi-client access, concurrency control, and optimistic transaction conflict detection.
 
-## Run it (VS Code or File Explorer)
+The project is an educational implementation of a small Redis-style key-value store. It is not a replacement for a production database.
+
+## Table of Contents
+
+1. Project Overview
+2. Key Features
+3. Architecture and Execution Flow
+4. Storage and Recovery
+5. Supported Commands
+6. Concurrency and Transactions
+7. Browser Interface and HTTP API
+8. Project Structure
+9. Requirements
+10. Build and Run on Windows
+11. Testing and Benchmarking
+12. Important Implementation Notes
+13. Learning and Evaluation Resources
+
+## 1. Project Overview
+
+A key-value store organizes data as pairs:
+
+```text
+key   -> value
+name  -> "Asha"
+age   -> "20"
 ```
-cd D:\DurableKV
-.\run.bat
+
+In DurableKV, commands are entered through the browser console. The application separates **submitting a command** from **executing a command**:
+
+1. The user enters a command.
+2. The parser checks its syntax and arguments.
+3. A valid command is saved in the pending command queue on disk.
+4. When the user selects **RUN**, the queued commands are applied to the in-memory hash table and recorded in the execution log.
+
+This deferred-execution workflow is a central feature of the project.
+
+## 2. Key Features
+
+- **In-memory hash table:** Stores keys and values using FNV-1a hashing and separate chaining for collision handling.
+- **Dynamic hash-table resizing:** Expands the bucket array as the number of stored keys grows.
+- **Command parser and validation:** Checks command names, argument counts, and supported input formats before a command is queued.
+- **Deferred command execution:** Keeps accepted commands pending until the user runs the queue.
+- **Persistent command files:** Maintains a pending-command file and an append-only execution log.
+- **Snapshots:** Supports synchronous and background snapshots through `SAVE` and `BGSAVE`.
+- **Log compaction:** Supports `BGREWRITEAOF` to rewrite the execution log using the current live key-value data.
+- **Recovery checks:** Uses command identifiers and CRC32 checksums to detect incomplete or corrupted log records during startup recovery.
+- **Multiple browser clients:** Gives browser sessions separate client identities and transaction buffers while sharing the same key-value engine.
+- **Transactions:** Implements `WATCH`, `MULTI`, `EXEC`, `DISCARD`, and `UNWATCH`.
+- **Concurrency demonstration:** Compares unsafe read-modify-write, atomic updates, and optimistic version-check-and-retry.
+- **HTTP interface:** Provides a lightweight C HTTP server and a browser-based user interface.
+- **Automated regression tests and benchmark mode.**
+
+## 3. Architecture and Execution Flow
+
+The application is organized into modules by responsibility. The main execution path is:
+
+```text
+Browser Console
+      |
+      v
+HTTP Server (http_server.c)
+      |
+      v
+Command Parser (parsing.c)
+      |
+      v
+Command Queue (commands.txt)
+      |
+      | User selects RUN
+      v
+Execution Engine (engine.c)
+      |
+      +----------------------+
+      |                      |
+      v                      v
+In-memory Hash Table     Execution Log
+(data_structures.c)     (store.txt)
+      |
+      v
+Snapshots and Recovery
+(dump.rdb / startup replay)
 ```
-Open the address printed in the terminal (usually http://localhost:8080; if busy it uses 8081, 8082 ...).
-Stop with Ctrl+C. Other options: `.\durablekv.exe --port 8090`, `--data D:\mydata`, `--no-browser`, `--test`, `--bench 20000`.
-Rebuild (needs MinGW gcc): `.\build.bat`  or  `gcc -O2 -Wall -o durablekv.exe src\durablekv.c -lws2_32`
 
-## Commands (Redis format)
-| Command | Reply / meaning |
-|---------|-----------------|
-| `SET key value` | `OK`. Value is text or a JSON document: `SET user:1 {"name":"Asha","age":20}` |
-| `GET key` | the value, or `(nil)` |
-| `GET key field.path` | one field of a JSON document, e.g. `GET user:1 address.city` |
-| `DEL key` | `(integer) 1` deleted, `(integer) 0` not found |
-| `EXISTS key` | `(integer) 1` or `0` |
-| `KEYS pattern` | matching keys; `*` any text, `?` one character |
-| `DBSIZE` | number of keys |
-| `INCR key` / `DECR key` | add / subtract 1 (missing key counts as 0); error if not a number |
-| `APPEND key value` | add text to the end; replies with the new length |
-| `STRLEN key` | length of the value |
-| `FIND field.path value` | JSON documents whose field equals the value (custom) |
-| `FLUSHALL` | delete every key |
-| `SETNX key value` | set only if the key does not exist: `(integer) 1` set, `(integer) 0` already there |
-| `MSET k v [k v ...]` | set several keys in one command: `MSET a 10 b 20` replies `OK` |
-| `MGET k [k ...]` | read several keys: `MGET a b zz` lists the values, `(nil)` for a missing key |
-| `HSET key field value [field value ...]` | create or update fields of a hash; replies with the number of NEW fields |
-| `HGET key field` | one field, or `(nil)` |
-| `HGETALL key` | every field and value |
-| `HDEL key field [field ...]` | remove fields; replies with how many were removed |
-| `HEXISTS key field` | `(integer) 1` or `0` |
-| `HLEN key` / `HKEYS key` / `HVALS key` | number of fields / field names / values |
-| `SAVE` | snapshot of the database to `data/dump.rdb` |
-| `BGSAVE` | same snapshot, written by a background thread |
-| `BGREWRITEAOF` | compact the log file `store.txt` |
+### Main Data Structures
 
-Console-only commands: `RUN` (execute the queue), `PENDING`, `HELP`, `CLEAR`, `EXIT`.
-Anything else is shown as an **INVALID COMMAND** with the reason and correct usage, and is never saved.
-Commands are case-insensitive. Use "double quotes" for keys or values containing spaces.
+- **`Entry`** represents one stored key-value entry. It contains the key, value, version number, and a pointer to the next entry in the same hash bucket.
+- **`Table`** represents the hash table. It stores the bucket array, capacity, and number of entries.
+- **`Cmd`** represents a parsed command, including its command identifier, type, key/value data, and client tag where applicable.
+- **`Engine`** coordinates the hash table, pending commands, persistence files, and execution state.
 
-## Hash versus ordinary string
-A record stored as one string must be parsed and rebuilt to change a single value:
-```
-SET student:101 "name=Keerthana,age=20,department=CSAI"      (to change the age you must rewrite the whole string)
-```
-A hash keeps named fields, so one field can be changed on its own:
-```
-HSET student:101 name Keerthana age 20 department CSAI        -> (integer) 3   (3 new fields)
-HSET student:101 age 21                                       -> (integer) 0   (changed an existing field)
-HGET student:101 age                                          -> 21
-HGETALL student:101                                           -> name = Keerthana / age = 21 / department = CSAI
-HDEL student:101 department                                   -> (integer) 1
-```
-Inside DurableKV a hash is stored as a compact JSON object, e.g. `{"name":"Keerthana","age":21}`, so it is saved, replayed
-after a restart and compacted like any other value, and can also be read with `GET student:101 age`.
-Numbers are stored as numbers and everything else as text. A hash command on a plain-text key gives `WRONGTYPE`
-(as in Redis), and deleting the last field removes the key.
+### Hashing and Collision Handling
 
-## How it works
-| File | Meaning |
-|------|---------|
-| `data/commands.txt` | ONLY commands typed but not run yet (the queue). Emptied after RUN. |
-| `data/store.txt`    | Append-only log of executed commands (AOF-style). The database is rebuilt from it at startup. |
-| `data/dump.rdb`     | Snapshot from SAVE / BGSAVE (same checksummed line format). |
+DurableKV uses the FNV-1a hash function to calculate a hash from a key. The hash is mapped to a bucket index using the table capacity. Each bucket can contain a linked list of entries; this collision-resolution method is called **separate chaining**.
 
-* **Enter** = append to the queue file and flush it to disk (`_commit` / FlushFileBuffers). The database is untouched.
-* **Run** = execute the queued commands in RAM, append them to store.txt, flush, empty the queue file.
-* **Startup** = replay store.txt into the RAM hash table; commands still in the queue file are loaded back as pending.
+When the table needs more capacity, it grows and redistributes its entries.
 
-## Safety
-* Power off with unrun commands: they are already on disk and are all pending again after restart.
-* Partial writes: each line has a CRC32; a half-written last line is detected and removed at startup.
-* Crash during RUN: executed ids are in store.txt, so those commands are never run again.
-* Duplicate execution: command ids only increase and are never reused.
-* Corruption in the middle of a file is refused with a clear error instead of guessing.
-* The server listens on 127.0.0.1 only; POST requests need an `X-KV` header.
+## 4. Storage and Recovery
 
-## Source code (kept in separate files)
-The code is organised by responsibility. Start with `docs/BEGINNER_START_HERE.md` before reading the source.
+The application creates a `data/` directory when it is first run. The main persistence files are:
 
-| File | What it does |
+| File | Purpose |
 |---|---|
-| `src/platform.c` | Windows/Linux file, socket, thread and lock helpers |
-| `src/utilities.c` | Dynamic buffers, memory helpers, CRC32 and text encoding |
-| `src/data_structures.c` | `Entry`, `Table`, hash function, lookup, insert, delete and resize |
-| `src/commands.c` | Command types, command names and command-list helpers |
-| `src/parsing.c` | Command grammar, argument validation and JSON parsing |
-| `src/engine.c` | Write commands, hash fields, queue execution, persistence and recovery |
-| `src/transactions.c` | Client state, `MULTI`, `EXEC`, `DISCARD` and `WATCH` |
-| `src/concurrency.c` | Multi-threaded lost-update demonstration |
-| `src/http_server.c` | HTTP server, API handlers and request routing |
-| `src/tests.c` | Automated regression tests |
-| `src/benchmark_main.c` | `main()`, command-line options and benchmark |
-| `src/durablekv.c` | Includes the modules above in the required order |
+| `data/commands.txt` | Accepted commands waiting for the user to select RUN. |
+| `data/store.txt` | Append-only log of executed commands. The engine replays this log during startup to rebuild the in-memory data. |
+| `data/dump.rdb` | Snapshot file created by `SAVE` or `BGSAVE`. |
 
-**Build rule:** the modules are separate files, but they are included by `src/durablekv.c` as one translation unit. This keeps shared `static` functions and variables working. Run `.\build.bat` or `gcc -O2 -Wall -Wextra -o durablekv.exe src\durablekv.c -lws2_32`. Do not compile every module separately with `gcc src\*.c`.
+### Persistence Lifecycle
 
-## Tests and benchmark
-`.\test.bat` runs 186 automated checks. `.\bench.bat` measures save, run, recovery and lookup speed.
+- **Command submission:** A valid command is written to `commands.txt` and synchronized to disk. It is pending; it has not yet changed the live key-value table.
+- **RUN:** The engine applies the pending commands, writes the corresponding execution records to `store.txt`, synchronizes the log, and then clears the pending queue file.
+- **Startup:** The engine loads persisted state and replays the execution log to reconstruct the in-memory hash table. Commands that remain pending are restored to the queue.
+- **Integrity checks:** Persisted records include command identifiers and CRC32 checksums. The recovery code can detect and repair an incomplete final record; corruption in the middle of a file is treated as an error rather than silently guessed.
 
-## Folder layout
+`SAVE` writes a snapshot before returning. `BGSAVE` writes a snapshot using a background thread. `BGREWRITEAOF` compacts `store.txt` to represent the current live key-value state.
+
+## 5. Supported Commands
+
+Commands are case-insensitive. Use double quotes around keys or values that contain spaces.
+
+| Category | Commands | Purpose |
+|---|---|---|
+| Basic key-value | `SET`, `GET`, `DEL`, `EXISTS`, `KEYS`, `DBSIZE`, `FLUSHALL` | Create, read, delete, search, and count keys. |
+| Numeric and string | `INCR`, `DECR`, `APPEND`, `STRLEN` | Update numeric values and append or measure text values. |
+| Multi-key | `MSET`, `MGET`, `SETNX` | Set or retrieve multiple keys and set a key only if it does not already exist. |
+| Hash fields | `HSET`, `HGET`, `HGETALL`, `HDEL`, `HEXISTS`, `HLEN`, `HKEYS`, `HVALS` | Store and operate on named fields within a hash-style value. |
+| JSON-related | `GET key field.path`, `FIND field.path value` | Read a nested JSON field or find documents by a field value. |
+| Persistence | `SAVE`, `BGSAVE`, `BGREWRITEAOF` | Create a snapshot or compact the execution log. |
+| Browser console | `RUN`, `PENDING`, `HELP`, `CLEAR`, `EXIT` | Manage the pending command queue and console. |
+| Transaction control | `WATCH`, `MULTI`, `EXEC`, `DISCARD`, `UNWATCH` | Watch key versions and buffer, commit, or discard a transaction. |
+
+### Example
+
+```text
+SET student:101 "Keerthana"
+GET student:101
+
+HSET student:101 name Keerthana age 20 department CSAI
+HSET student:101 age 21
+HGET student:101 age
+HGETALL student:101
+```
+
+The hash-field commands allow an individual field to be changed without replacing the other fields. Hash-style values are represented internally as JSON objects.
+
+## 6. Concurrency and Transactions
+
+### Server-Side Concurrency Control
+
+The shared engine uses a **global read-write lock**:
+
+- Multiple read operations can hold the read lock concurrently.
+- A write operation takes the exclusive write lock.
+- This protects shared engine data from simultaneous conflicting access.
+- Because the lock is global, writes to different keys are also serialized. This implementation does not use one lock per key.
+
+### Atomic Operations and Lost Updates
+
+A client-side sequence such as `GET counter`, calculate a new value, and then `SET counter new_value` can lose updates when clients interleave their operations.
+
+A server-side operation such as `INCR counter` performs the read and update within one protected write operation.
+
+### WATCH and Transaction Flow
+
+- `WATCH key` records the version of one or more keys for the client.
+- `MULTI` starts a transaction buffer for that client.
+- Commands entered after `MULTI` are buffered for the transaction.
+- `EXEC` places the transaction commands into the shared pending queue as one contiguous transaction block.
+- When the queue is run, the engine checks the watched key versions. If a watched key changed, the transaction is aborted; the client can read the latest value and retry.
+- `DISCARD` clears the current transaction buffer. `UNWATCH` stops watching keys.
+
+`WATCH` is optimistic conflict detection; it does not hold a lock while a client is preparing a transaction and does not make other clients wait.
+
+### Concurrency Lab
+
+The browser's concurrency lab runs a separate counter experiment with multiple worker threads and compares:
+
+1. **Naive:** Reads and writes under separate lock periods; updates can be lost.
+2. **Atomic:** Reads and writes while holding the same lock.
+3. **Optimistic:** Reads a value and version, then writes only if the version is unchanged; otherwise retries.
+
+This lab demonstrates concurrency strategies. It is separate from the engine's global read-write lock used for normal server requests.
+
+## 7. Browser Interface and HTTP API
+
+Run the application and open the local URL printed in the terminal, normally:
+
+`http://localhost:8080`
+
+The server binds to the loopback interface (`127.0.0.1`), so it is intended for local use on the same computer.
+
+The implemented routes are:
+
+| Method | Route | Purpose |
+|---|---|---|
+| `GET` | `/` | Serves the browser interface. |
+| `GET` | `/api/hello` | Creates or retrieves a browser client identity. |
+| `GET` | `/api/state` | Returns key counts, pending commands, execution statistics, entries, and client information. |
+| `GET` | `/api/get?key=...` | Reads a key. |
+| `GET` | `/api/disk` | Returns information about persistence files. |
+| `POST` | `/api/commands` | Submits commands for a client. |
+| `POST` | `/api/run` | Executes the shared pending queue. |
+| `POST` | `/api/lab` | Runs the concurrency demonstration. |
+
+POST requests must include the `X-KV` header. In this implementation the server checks for the presence of this header; it should not be treated as a complete authentication or authorization system.
+
+The server is bound to localhost and is not designed to be exposed directly to an untrusted network.
+
+## 8. Project Structure
+
 ```text
 DurableKV/
-  durablekv.exe
-  run.bat  build.bat  test.bat  bench.bat  crash_demo.bat
-  src/              separate C source modules listed above
-  web/index.html    browser console
-  docs/             demo and beginner coding guides
-  data/             created on first run
-  README.md
+├── README.md
+├── build.bat
+├── run.bat
+├── test.bat
+├── bench.bat
+├── crash_demo.bat
+├── durablekv.exe
+├── web/
+│   └── index.html
+├── src/
+│   ├── durablekv.c
+│   ├── platform.c
+│   ├── utilities.c
+│   ├── data_structures.c
+│   ├── commands.c
+│   ├── parsing.c
+│   ├── engine.c
+│   ├── transactions.c
+│   ├── concurrency.c
+│   ├── http_server.c
+│   ├── tests.c
+│   └── benchmark_main.c
+└── docs/
+    ├── BEGINNER_START_HERE.md
+    ├── TRICKY_MODIFICATIONS_AND_MCQS.md
+    └── DEMO_GUIDE.md
 ```
 
-## Multi-client, concurrency and transactions (new)
-* Each browser tab is a **client** (c1, c2, ...). The **Clients** panel shows state, queued commands and transaction results per client.
-* **Transactions:** `WATCH key`, `MULTI`, `EXEC`, `DISCARD`. `EXEC` saves the buffered commands as ONE atomic block; it runs as a unit at RUN and is
-  all-or-nothing even across a power cut. If a WATCHed key was changed by another client, the block is ABORTED (nothing runs) and the client retries.
-* **Concurrency:** one thread per connection, one engine **read-write lock** (readers share, writers are exclusive). The **Concurrency lab** compares
-  naive read-then-write (loses updates), an atomic command and WATCH-with-retry.
-* **Crash demo:** `crash_demo.bat` (server option `--crash-after-lines N`) simulates a power cut in the middle of writing a transaction.
-* Read **docs/DEMO_GUIDE.md** for the 5-minute demo script, the explanation and likely questions.
+### Source File Responsibilities
 
+| File | Responsibility |
+|---|---|
+| `platform.c` | Platform-specific files, sockets, threads, and locks. |
+| `utilities.c` | Buffers, memory helpers, CRC32, and encoding. |
+| `data_structures.c` | Entry, Table, hashing, lookup, insert, delete, and resize. |
+| `commands.c` | Command types, names, and command-list helpers. |
+| `parsing.c` | Command syntax, validation, and JSON parsing. |
+| `engine.c` | Command execution, queue handling, persistence, and recovery. |
+| `transactions.c` | Client state, MULTI, EXEC, DISCARD, and WATCH. |
+| `concurrency.c` | Multi-threaded lost-update demonstration. |
+| `http_server.c` | HTTP server, API handlers, and routing. |
+| `tests.c` | Automated regression tests. |
+| `benchmark_main.c` | Program entry point, command-line options, and benchmark. |
+| `durablekv.c` | Main build entry point; includes the modules above. |
 
-## Evaluation preparation
-1. Read `docs/BEGINNER_START_HERE.md` first.
-2. Read `docs/TRICKY_MODIFICATIONS_AND_MCQS.md` and attempt the questions before checking the answers.
-3. Read `docs/DEMO_GUIDE.md` for the multi-client and concurrency demonstration.
+The source modules are kept in separate files, but `src/durablekv.c` includes them in a defined order as **one translation unit**. This preserves the existing shared `static` functions and variables.
 
-The source files remain separate under `src/`. `src/durablekv.c` includes them in the required order as one translation unit; compile only that entry file using `build.bat`.
+Therefore, compile `src/durablekv.c` only; do not compile every `.c` file separately with a wildcard command.
+
