@@ -1,4 +1,4 @@
-# DurableKV — Persistent Key-Value Storage Engine
+# Persistent Key-Value Storage Engine
 
 DurableKV is a **C-based persistent key-value storage engine** with a browser-based console. It demonstrates core database and systems concepts including hash-table storage, command parsing, deferred execution, append-only logging, snapshots, crash recovery, multi-client access, concurrency control, and optimistic transaction conflict detection.
 
